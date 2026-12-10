@@ -1,6 +1,7 @@
 {
   lib,
   writeShellScriptBin,
+  bubblewrap,
   umbriel,
   xwayland,
   makeFontsConf,
@@ -36,12 +37,23 @@ writeShellScriptBin "umbriel-wsl" ''
   # Umbriel's built-in X11 support needs Xwayland on PATH.
   export PATH=${lib.makeBinPath [ xwayland ]}:$PATH
 
+  # Xwayland needs a writable /tmp/.X11-unix with the sticky bit, and WSLg mounts it read-only. Give Umbriel a private
+  # tmpfs there, in a user and mount namespace that keeps the uid and leaves the real directory alone. die-with-parent
+  # stops Umbriel outliving this script.
+  run=(${lib.getExe' umbriel "umbriel"})
+  if [ ! -w /tmp/.X11-unix ]; then
+    run=(
+      ${lib.getExe bubblewrap} --bind / / --dev-bind /dev /dev --perms 1777 --tmpfs /tmp/.X11-unix --die-with-parent --
+      "''${run[@]}"
+    )
+  fi
+
   # Mesa's d3d12 driver intermittently crashes Umbriel within seconds of starting. A crash that early leaves nothing to
   # lose, so start again instead of dropping the user back to the shell.
   attempts=0
   while :; do
     started=$SECONDS
-    ${lib.getExe' umbriel "umbriel"} "$@"
+    "''${run[@]}" "$@"
     status=$?
     if [ "$status" -ge 128 ] && [ $((SECONDS - started)) -lt 10 ] && [ "$attempts" -lt 3 ]; then
       attempts=$((attempts + 1))
