@@ -572,7 +572,12 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
 
   TRACY_FN(tracy_gpu_zone_end(&gpu_ctx); tracy_gpu_zone_end(&pass->frame_gpu_zone); gpu_zones_open = false;)
 
-  if (pass->signal_timeline != NULL) {
+  if (renderer->readback) {
+    // glReadPixels waits for the rendering, so no fence or flush is needed.
+    if (!fx_framebuffer_readback(pass->output_buffer, &pass->readback_region)) {
+      goto out;
+    }
+  } else if (pass->signal_timeline != NULL) {
     EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, -1);
     if (sync == EGL_NO_SYNC_KHR) {
       goto out;
@@ -657,6 +662,7 @@ out:
   pass->fx_offscreen_buffers = NULL;
   pixman_region32_fini(&pass->blur_padding_region);
   pixman_region32_fini(&pass->updated_region);
+  pixman_region32_fini(&pass->readback_region);
 
   free(pass);
 
@@ -1814,6 +1820,15 @@ render_pass_mark_updated(struct fx_gles_render_pass* pass, const struct wlr_box*
       && box->height > 0
       && (clip == NULL || pixman_region32_not_empty(clip))) {
     pass->animation_has_draws[pass->animation_depth - 1] = true;
+  }
+  if (pass->buffer->renderer->readback && !pass->suppress_updated && box != NULL) {
+    pixman_region32_t drawn;
+    pixman_region32_init_rect(&drawn, box->x, box->y, box->width, box->height);
+    if (clip != NULL) {
+      pixman_region32_intersect(&drawn, &drawn, clip);
+    }
+    pixman_region32_union(&pass->readback_region, &pass->readback_region, &drawn);
+    pixman_region32_fini(&drawn);
   }
   if ((!pass->has_color_transform && !pass->offscreen_composition) || pass->suppress_updated) {
     return;
@@ -4126,6 +4141,7 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
   pass->fx_offscreen_buffers = NULL;
   pixman_region32_init(&pass->blur_padding_region);
   pixman_region32_init(&pass->updated_region);
+  pixman_region32_init(&pass->readback_region);
   pass->has_blur = false;
   wl_list_init(&pass->animation_history_updates);
 

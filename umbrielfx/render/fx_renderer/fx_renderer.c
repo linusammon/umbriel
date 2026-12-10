@@ -59,6 +59,9 @@ static const struct wlr_drm_format_set*
 fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   if (buffer_caps & WLR_BUFFER_CAP_DMABUF) {
+    if (renderer->readback) {
+      return NULL;
+    }
     return wlr_egl_get_dmabuf_texture_formats(renderer->egl);
   } else if (buffer_caps & WLR_BUFFER_CAP_DATA_PTR) {
     return &renderer->shm_texture_formats;
@@ -69,6 +72,9 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
 
 static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  if (renderer->readback) {
+    return &renderer->readback_render_formats;
+  }
   return wlr_egl_get_dmabuf_render_formats(renderer->egl);
 }
 
@@ -153,6 +159,7 @@ static void fx_renderer_destroy(struct wlr_renderer* wlr_renderer) {
   wlr_egl_destroy(renderer->egl);
 
   wlr_drm_format_set_finish(&renderer->shm_texture_formats);
+  wlr_drm_format_set_finish(&renderer->readback_render_formats);
 
   if (renderer->drm_fd >= 0) {
     close(renderer->drm_fd);
@@ -644,9 +651,14 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   wlr_log(WLR_INFO, "Supported FX extensions: %s", exts_str);
 
   if (!renderer->egl->exts.EXT_image_dma_buf_import) {
-    wlr_log(WLR_ERROR, "EGL_EXT_image_dma_buf_import not supported");
-    free(renderer);
-    return NULL;
+    // Drivers without dmabuf import, such as Mesa's d3d12 on WSL, render into GL textures that are read back.
+    if (!is_gles3 || !check_gl_ext(exts_str, "GL_EXT_read_format_bgra")) {
+      wlr_log(WLR_ERROR, "EGL_EXT_image_dma_buf_import not supported");
+      free(renderer);
+      return NULL;
+    }
+    wlr_log(WLR_INFO, "EGL_EXT_image_dma_buf_import not supported, rendering to textures and reading back");
+    renderer->readback = true;
   }
   if (!check_gl_ext(exts_str, "GL_EXT_texture_format_BGRA8888")) {
     wlr_log(WLR_ERROR, "BGRA8888 format not supported by GLES2");
@@ -745,6 +757,15 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   wlr_egl_unset_current(renderer->egl);
 
   get_fx_shm_formats(renderer, &renderer->shm_texture_formats);
+  if (renderer->readback) {
+    // The output is read back as BGRA, which is ARGB8888 and XRGB8888 in memory order.
+    static const uint32_t readback_formats[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888};
+    for (size_t i = 0; i < sizeof(readback_formats) / sizeof(readback_formats[0]); i++) {
+      wlr_drm_format_set_add(&renderer->readback_render_formats, readback_formats[i], DRM_FORMAT_MOD_INVALID);
+      wlr_drm_format_set_add(&renderer->readback_render_formats, readback_formats[i], DRM_FORMAT_MOD_LINEAR);
+    }
+    renderer->wlr_renderer.render_buffer_caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
+  }
   const struct wlr_drm_format_set* render_formats = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   renderer->wlr_renderer.features.output_color_transform =
       wlr_drm_format_set_get(render_formats, DRM_FORMAT_ABGR16161616F) != NULL;

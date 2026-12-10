@@ -389,7 +389,10 @@ namespace umbriel {
     }
 
     wlr_allocator_destroy(oldAllocator);
-    wlr_renderer_destroy(oldRenderer);
+    // A context whose device is gone cannot be destroyed safely: Mesa's d3d12 driver crashes in eglDestroyContext after
+    // a device removal. This only runs after a reset, so leak the old renderer rather than take the session down.
+    kLog.warn("leaking the lost renderer instead of destroying it");
+    static_cast<void>(oldRenderer);
 
     kLog.info("renderer recreated");
   }

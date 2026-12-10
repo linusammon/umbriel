@@ -105,6 +105,11 @@ struct fx_framebuffer {
   GLuint tex;
   GLuint sb; // Stencil
 
+  // Readback mode: whether the buffer's memory holds a complete frame, and how many frames were copied since the last
+  // complete copy.
+  bool readback_valid;
+  uint32_t readback_frames;
+
   struct wlr_addon addon;
 };
 
@@ -118,6 +123,12 @@ void fx_framebuffer_get_or_create_custom(
 );
 
 struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer, struct wlr_buffer* wlr_buffer);
+
+/* Copies a readback-mode output framebuffer into its wlr_buffer, only the drawn region once the buffer holds a complete
+ * frame. Scratch buffers are not backed by memory. */
+bool fx_framebuffer_readback(struct fx_framebuffer* buffer, const pixman_region32_t* drawn);
+/* True for the memory-less buffers backing readback-mode scratch framebuffers. */
+bool fx_buffer_is_scratch(const struct wlr_buffer* buffer);
 
 void fx_framebuffer_bind(struct fx_framebuffer* buffer);
 
@@ -228,6 +239,11 @@ struct fx_renderer {
   struct wlr_allocator* allocator;
 
   struct wlr_drm_format_set shm_texture_formats;
+
+  // EGL cannot import dmabufs (WSL's d3d12 driver), so every framebuffer is a plain GL texture and the final output
+  // buffer is copied into its shm memory with glReadPixels at submit.
+  bool readback;
+  struct wlr_drm_format_set readback_render_formats;
 
   bool is_gles3;
   bool nvidia_sync_workaround;

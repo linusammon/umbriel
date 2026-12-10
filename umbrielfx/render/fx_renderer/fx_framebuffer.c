@@ -18,7 +18,125 @@ static const struct wlr_addon_interface buffer_addon_impl = {
     .destroy = handle_buffer_destroy,
 };
 
+#ifndef GL_PACK_ROW_LENGTH
+#define GL_PACK_ROW_LENGTH 0x0D02
+#endif
+
+// A framebuffer's only backing in readback mode is a GL texture, so scratch framebuffers get a wlr_buffer that holds no
+// memory and just carries the size and format.
+struct fx_scratch_buffer {
+  struct wlr_buffer base;
+  uint32_t format;
+};
+
+static void scratch_buffer_destroy(struct wlr_buffer* wlr_buffer) {
+  struct fx_scratch_buffer* scratch = wl_container_of(wlr_buffer, scratch, base);
+  wlr_buffer_finish(wlr_buffer);
+  free(scratch);
+}
+
+static const struct wlr_buffer_impl scratch_buffer_impl = {
+    .destroy = scratch_buffer_destroy,
+};
+
+static bool is_scratch_buffer(const struct wlr_buffer* wlr_buffer) { return wlr_buffer->impl == &scratch_buffer_impl; }
+
+bool fx_buffer_is_scratch(const struct wlr_buffer* buffer) { return is_scratch_buffer(buffer); }
+
+static uint32_t scratch_buffer_format(struct wlr_buffer* wlr_buffer) {
+  struct fx_scratch_buffer* scratch = wl_container_of(wlr_buffer, scratch, base);
+  return scratch->format;
+}
+
+static struct wlr_buffer* scratch_buffer_create(int width, int height, uint32_t format) {
+  struct fx_scratch_buffer* scratch = calloc(1, sizeof(*scratch));
+  if (scratch == NULL) {
+    return NULL;
+  }
+  wlr_buffer_init(&scratch->base, &scratch_buffer_impl, width, height);
+  scratch->format = format;
+  return &scratch->base;
+}
+
+static bool readback_supported_format(uint32_t drm_format) {
+  switch (drm_format) {
+  case DRM_FORMAT_ARGB8888:
+  case DRM_FORMAT_XRGB8888:
+  case DRM_FORMAT_ABGR8888:
+  case DRM_FORMAT_XBGR8888:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// A readback that only copies drawn regions leaves everything else as the buffer's earlier frames wrote it. Copy a
+// whole frame now and then so that a draw that escaped the tracking cannot leave stale pixels on screen for long.
+#define READBACK_FULL_INTERVAL 240
+
+bool fx_framebuffer_readback(struct fx_framebuffer* buffer, const pixman_region32_t* drawn) {
+  if (is_scratch_buffer(buffer->buffer)) {
+    return true;
+  }
+
+  const int width = buffer->buffer->width;
+  const int height = buffer->buffer->height;
+  const bool full = !buffer->readback_valid || drawn == NULL || ++buffer->readback_frames >= READBACK_FULL_INTERVAL;
+  pixman_box32_t box = {0, 0, width, height};
+  if (!full) {
+    if (!pixman_region32_not_empty(drawn)) {
+      // Nothing was drawn, so the memory already matches the texture.
+      return true;
+    }
+    box = *pixman_region32_extents(drawn);
+    box.x1 = box.x1 < 0 ? 0 : box.x1;
+    box.y1 = box.y1 < 0 ? 0 : box.y1;
+    box.x2 = box.x2 > width ? width : box.x2;
+    box.y2 = box.y2 > height ? height : box.y2;
+    if (box.x2 <= box.x1 || box.y2 <= box.y1) {
+      return true;
+    }
+  }
+
+  void* data;
+  uint32_t format;
+  size_t stride;
+  if (!wlr_buffer_begin_data_ptr_access(buffer->buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format, &stride)) {
+    wlr_log(WLR_ERROR, "Cannot map the output buffer for readback");
+    return false;
+  }
+
+  const GLuint fbo = fx_framebuffer_get_fbo(buffer);
+  bool ok = fbo != 0 && stride % 4 == 0;
+  if (ok) {
+    // DRM ARGB8888 and XRGB8888 are BGRA bytes in memory.
+    const GLenum read_format = format == DRM_FORMAT_ABGR8888 || format == DRM_FORMAT_XBGR8888 ? GL_RGBA : GL_BGRA_EXT;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(stride / 4));
+    glReadPixels(
+        box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, read_format, GL_UNSIGNED_BYTE,
+        (char*)data + (size_t)box.y1 * stride + (size_t)box.x1 * 4
+    );
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    ok = glGetError() == GL_NO_ERROR;
+    if (ok && full) {
+      buffer->readback_valid = true;
+      buffer->readback_frames = 0;
+    }
+  }
+  wlr_buffer_end_data_ptr_access(buffer->buffer);
+  if (!ok) {
+    wlr_log(WLR_ERROR, "Reading back the output buffer failed");
+    buffer->readback_valid = false;
+  }
+  return ok;
+}
+
 static bool framebuffer_uses_texture(const struct fx_framebuffer* buffer) {
+  if (buffer->renderer->readback) {
+    return true;
+  }
   // Opaque 10-bit EGLImages expose RGB10 textures, which GLES cannot attach
   // as color targets. Their renderbuffer views remain renderable.
   return buffer->owned && buffer->drm_format != DRM_FORMAT_XRGB2101010 && buffer->drm_format != DRM_FORMAT_XBGR2101010;
@@ -26,6 +144,9 @@ static bool framebuffer_uses_texture(const struct fx_framebuffer* buffer) {
 
 GLuint fx_framebuffer_get_texture(struct fx_framebuffer* buffer) {
   struct fx_renderer* renderer = buffer->renderer;
+  if (renderer->readback) {
+    return buffer->tex;
+  }
   if (!renderer->procs.glEGLImageTargetTexture2DOES) {
     return 0;
   }
@@ -169,19 +290,29 @@ void fx_framebuffer_get_or_create_custom(
     *fx_framebuffer = NULL;
   }
 
-  // Get the best supported DRM format (DMABUF if supported)
-  const struct wlr_drm_format_set* texture_formats =
-      wlr_renderer_get_texture_formats(&renderer->wlr_renderer, renderer->wlr_renderer.render_buffer_caps);
-  const struct wlr_drm_format_set* formats =
-      format == DRM_FORMAT_ABGR16161616F ? wlr_egl_get_dmabuf_render_formats(renderer->egl) : texture_formats;
-  const struct wlr_drm_format* drm_format = wlr_drm_format_set_get(formats, format);
-  if (drm_format == NULL) {
-    wlr_log(WLR_ERROR, "Failed to get a supported format while allocating buffer");
-    *failed = true;
-    return;
-  }
+  struct wlr_buffer* wlr_buffer = NULL;
+  if (renderer->readback) {
+    if (!readback_supported_format(format)) {
+      wlr_log(WLR_ERROR, "Format 0x%08X cannot be used without dmabuf support", format);
+      *failed = true;
+      return;
+    }
+    wlr_buffer = scratch_buffer_create(width, height, format);
+  } else {
+    // Get the best supported DRM format (DMABUF if supported)
+    const struct wlr_drm_format_set* texture_formats =
+        wlr_renderer_get_texture_formats(&renderer->wlr_renderer, renderer->wlr_renderer.render_buffer_caps);
+    const struct wlr_drm_format_set* formats =
+        format == DRM_FORMAT_ABGR16161616F ? wlr_egl_get_dmabuf_render_formats(renderer->egl) : texture_formats;
+    const struct wlr_drm_format* drm_format = wlr_drm_format_set_get(formats, format);
+    if (drm_format == NULL) {
+      wlr_log(WLR_ERROR, "Failed to get a supported format while allocating buffer");
+      *failed = true;
+      return;
+    }
 
-  struct wlr_buffer* wlr_buffer = wlr_allocator_create_buffer(allocator, width, height, drm_format);
+    wlr_buffer = wlr_allocator_create_buffer(allocator, width, height, drm_format);
+  }
   if (wlr_buffer == NULL) {
     wlr_log(WLR_ERROR, "Failed to allocate wlr_buffer");
     *failed = true;
@@ -247,14 +378,62 @@ struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer
   buffer->renderer = renderer;
 
   struct wlr_dmabuf_attributes dmabuf = {0};
-  if (!fx_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
-    goto error_buffer;
-  }
-  buffer->drm_format = dmabuf.format;
+  if (renderer->readback) {
+    uint32_t drm_format = DRM_FORMAT_INVALID;
+    if (is_scratch_buffer(wlr_buffer)) {
+      drm_format = scratch_buffer_format(wlr_buffer);
+    } else {
+      struct wlr_shm_attributes shm;
+      if (wlr_buffer_get_shm(wlr_buffer, &shm)) {
+        drm_format = shm.format;
+      }
+    }
+    if (!readback_supported_format(drm_format)) {
+      wlr_log(WLR_ERROR, "Format 0x%08X cannot be used without dmabuf support", drm_format);
+      goto error_buffer;
+    }
+    buffer->drm_format = drm_format;
+    buffer->image = EGL_NO_IMAGE_KHR;
+    buffer->external_only = false;
 
-  buffer->image = wlr_egl_create_image_from_dmabuf(renderer->egl, &dmabuf, &buffer->external_only);
-  if (buffer->image == EGL_NO_IMAGE_KHR) {
-    goto error_buffer;
+    glGenTextures(1, &buffer->tex);
+    if (buffer->tex == 0) {
+      goto error_buffer;
+    }
+    glBindTexture(GL_TEXTURE_2D, buffer->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // Store ARGB8888 and XRGB8888 as BGRA, the order memory wants, so reading the frame back is a plain copy instead of
+    // a per-pixel swizzle. Fall back to RGBA where the driver refuses.
+    GLenum storage_format = GL_RGBA;
+    if (drm_format == DRM_FORMAT_ARGB8888 || drm_format == DRM_FORMAT_XRGB8888) {
+      while (glGetError() != GL_NO_ERROR) {
+      }
+      glTexImage2D(
+          GL_TEXTURE_2D, 0, GL_BGRA_EXT, wlr_buffer->width, wlr_buffer->height, 0, GL_BGRA_EXT, GL_UNSIGNED_BYTE, NULL
+      );
+      if (glGetError() == GL_NO_ERROR) {
+        storage_format = GL_BGRA_EXT;
+      }
+    }
+    if (storage_format == GL_RGBA) {
+      glTexImage2D(
+          GL_TEXTURE_2D, 0, GL_RGBA, wlr_buffer->width, wlr_buffer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL
+      );
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+  } else {
+    if (!fx_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+      goto error_buffer;
+    }
+    buffer->drm_format = dmabuf.format;
+
+    buffer->image = wlr_egl_create_image_from_dmabuf(renderer->egl, &dmabuf, &buffer->external_only);
+    if (buffer->image == EGL_NO_IMAGE_KHR) {
+      goto error_buffer;
+    }
   }
 
   wlr_addon_init(&buffer->addon, &wlr_buffer->addons, renderer, &buffer_addon_impl);
@@ -333,6 +512,8 @@ void fx_framebuffer_destroy(struct fx_framebuffer* fx_buffer) {
     wlr_egl_restore_context(&prev_ctx);
   }
 
-  wlr_egl_destroy_image(fx_buffer->renderer->egl, fx_buffer->image);
+  if (fx_buffer->image != EGL_NO_IMAGE_KHR) {
+    wlr_egl_destroy_image(fx_buffer->renderer->egl, fx_buffer->image);
+  }
   free(fx_buffer);
 }

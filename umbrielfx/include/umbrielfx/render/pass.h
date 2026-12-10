@@ -44,6 +44,8 @@ struct fx_gles_render_pass {
   GLuint output_icc_lut;
   float output_icc_lut_dim;
   pixman_region32_t updated_region;
+  // Everything drawn to the pass target, which readback mode copies out of the GL texture.
+  pixman_region32_t readback_region;
   // A new, resized or invalidated shared composition target needs every pixel initialized.
   bool needs_full_damage;
   // Set while an add_* call renders into an offscreen buffer instead of the

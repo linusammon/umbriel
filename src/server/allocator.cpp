@@ -18,8 +18,8 @@
 #include <xf86drm.h>
 
 extern "C" {
-#include <umbrielfx/render/pixel_format.h>
 #include <umbrielfx/render/fx_renderer/fx_renderer.h>
+#include <umbrielfx/render/pixel_format.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/dmabuf.h>
@@ -304,6 +304,11 @@ namespace umbriel {
   } // namespace
 
   wlr_allocator* createAllocator(wlr_backend* backend, wlr_renderer* renderer) {
+    // A renderer that cannot use dmabufs reads its output back into ordinary shm buffers.
+    if (!(renderer->render_buffer_caps & WLR_BUFFER_CAP_DMABUF)) {
+      return wlr_allocator_autocreate(backend, renderer);
+    }
+
     if (wantsAlignedSoftwareAllocator(wlr_backend_get_drm_fd(backend), wlr_renderer_get_drm_fd(renderer))) {
       if (wlr_allocator* alloc = createAlignedUdmabufAllocator(backend)) {
         // An shm-only allocator has no capability in common with a dmabuf-only renderer, which wlr_output_init_render
