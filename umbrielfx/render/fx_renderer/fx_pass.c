@@ -108,7 +108,7 @@ static uint32_t offscreen_buffer_format(const struct fx_gles_render_pass* pass, 
 
 bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer) {
   struct wlr_dmabuf_attributes dmabuf;
-  if (!wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+  if (!fx_buffer_get_dmabuf(buffer, &dmabuf)) {
     return false;
   }
   switch (dmabuf.format) {
@@ -135,7 +135,7 @@ bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buff
   const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   struct wlr_dmabuf_attributes dmabuf;
   if (fbos == NULL
-      || !wlr_buffer_get_dmabuf(buffer, &dmabuf)
+      || !fx_buffer_get_dmabuf(buffer, &dmabuf)
       || !fbos->optimized_blur_valid
       || fbos->optimized_blur_sdr_tf != 0) {
     return false;

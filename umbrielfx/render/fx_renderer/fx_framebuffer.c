@@ -222,6 +222,15 @@ void fx_framebuffer_get_or_create_custom(
   }
 }
 
+bool (*fx_buffer_dmabuf_hook)(struct wlr_buffer* buffer, struct wlr_dmabuf_attributes* attribs) = NULL;
+
+bool fx_buffer_get_dmabuf(struct wlr_buffer* buffer, struct wlr_dmabuf_attributes* attribs) {
+  if (fx_buffer_dmabuf_hook != NULL && fx_buffer_dmabuf_hook(buffer, attribs)) {
+    return true;
+  }
+  return wlr_buffer_get_dmabuf(buffer, attribs);
+}
+
 struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer, struct wlr_buffer* wlr_buffer) {
   struct wlr_addon* addon = wlr_addon_find(&wlr_buffer->addons, renderer, &buffer_addon_impl);
   if (addon) {
@@ -238,7 +247,7 @@ struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer
   buffer->renderer = renderer;
 
   struct wlr_dmabuf_attributes dmabuf = {0};
-  if (!wlr_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+  if (!fx_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
     goto error_buffer;
   }
   buffer->drm_format = dmabuf.format;

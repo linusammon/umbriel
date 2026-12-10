@@ -555,7 +555,7 @@ struct wlr_texture* fx_texture_from_buffer(struct wlr_renderer* wlr_renderer, st
   uint32_t format;
   size_t stride;
   struct wlr_dmabuf_attributes dmabuf;
-  if (wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+  if (fx_buffer_get_dmabuf(buffer, &dmabuf)) {
     return fx_texture_from_dmabuf(&renderer->wlr_renderer, buffer);
   } else if (wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
     struct wlr_texture* tex = fx_texture_from_pixels(wlr_renderer, format, stride, buffer->width, buffer->height, data);

@@ -18,6 +18,14 @@ struct wlr_renderer* fx_renderer_create(struct wlr_backend* backend);
 
 struct fx_renderer* fx_get_renderer(struct wlr_renderer* wlr_renderer);
 
+/*
+ * Lets a buffer allocator expose a dmabuf to the renderer that it hides from everything else. A nested Wayland backend
+ * checks wlr_buffer_get_dmabuf() before shm, and a parent compositor without linux-dmabuf then rejects the buffer, so
+ * software buffers that are also shm report no dmabuf publicly and hand it to the renderer through this hook.
+ */
+extern bool (*fx_buffer_dmabuf_hook)(struct wlr_buffer* buffer, struct wlr_dmabuf_attributes* attribs);
+bool fx_buffer_get_dmabuf(struct wlr_buffer* buffer, struct wlr_dmabuf_attributes* attribs);
+
 bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 /**
  * Enables the NVIDIA GPU completion wait for output passes without an explicit

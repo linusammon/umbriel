@@ -104,5 +104,10 @@ bool open_preferred_drm_fd(struct wlr_backend* backend, int* drm_fd_ptr, bool* o
     return true;
   }
 
-  return false;
+  // The backend cannot import dmabufs, as with a Wayland backend nested in a compositor that lacks linux-dmabuf, such
+  // as WSLg. Render in software and let the allocator hand over shm-compatible buffers.
+  wlr_log(WLR_INFO, "Backend does not accept dmabufs, using software rendering");
+  *drm_fd_ptr = -1;
+  *own_drm_fd = false;
+  return true;
 }
