@@ -50,12 +50,16 @@
           inherit rev;
           wlroots_0_20 = patchedWlroots final;
         };
+        umbriel-wsl = final.callPackage ./nix/wsl.nix { };
       };
 
       packages = forEachSystem (pkgs: {
         default = pkgs.callPackage ./nix/package.nix {
           inherit rev;
           wlroots_0_20 = patchedWlroots pkgs;
+        };
+        wsl = pkgs.callPackage ./nix/wsl.nix {
+          umbriel = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
         xdg-desktop-portal-umbriel =
           xdg-desktop-portal-umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
