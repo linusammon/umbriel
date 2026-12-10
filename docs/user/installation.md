@@ -233,3 +233,22 @@ sudo xbps-install -S
 ```bash
 sudo xbps-install -S umbriel
 ```
+
+## Windows Subsystem for Linux
+
+Umbriel can run nested in a window under WSLg. WSLg only accepts shared-memory buffers, so Umbriel renders on the GPU through Mesa's d3d12 driver and reads each frame back into memory, or in software with `UMBRIEL_WSL_SOFTWARE=1`. The Nix flake provides a launcher for this:
+
+```sh
+nix run github:linusammon/umbriel/wsl#wsl
+```
+
+It is also available as `pkgs.umbriel-wsl` from the overlay. The launcher:
+
+- Selects the NVIDIA adapter when there is one, because Mesa otherwise takes the first adapter, which is usually the integrated GPU. Set `MESA_D3D12_DEFAULT_ADAPTER_NAME` to pick another.
+- Gives Umbriel a private `/tmp/.X11-unix`, because WSLg mounts the real one read-only and Xwayland cannot create its sockets there.
+- Shares text on the clipboard with Windows. Pass your own `-s` command to turn this off.
+- Restarts Umbriel if it crashes within ten seconds of starting.
+
+`Mod` is Alt in a nested session, and `output-toggle-nested-fullscreen`, bound to `Mod+U` in the example configuration, makes the window fill the monitor.
+
+The software path needs the `vgem` kernel module, because the WSL kernel has no `/dev/udmabuf`: run `sudo modprobe vgem && sudo chmod 666 /dev/dri/card*`.
