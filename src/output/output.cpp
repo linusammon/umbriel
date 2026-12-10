@@ -31,6 +31,9 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 
+// Added by nix/patches/wlroots-wl-output-fullscreen.patch. Weak, so Umbriel still builds and runs on stock wlroots.
+extern "C" void wlr_wl_output_set_fullscreen(wlr_output* output, bool fullscreen) __attribute__((weak));
+
 #include <umbrielfx/render/icc.h>
 
 extern "C" {
@@ -461,6 +464,38 @@ namespace umbriel {
   }
 
   bool Output::hdrActive() const { return m_output->image_description != nullptr; }
+
+  bool Output::toggleNestedFullscreen(std::string* error) {
+    if (!wlr_output_is_wl(m_output)) {
+      if (error != nullptr) {
+        *error = std::format("output '{}' is not a window of a parent compositor", m_output->name);
+      }
+      return false;
+    }
+    // Only present in wlroots built with nix/patches/wlroots-wl-output-fullscreen.patch.
+    if (&wlr_wl_output_set_fullscreen == nullptr) {
+      if (error != nullptr) {
+        *error = "wlroots lacks wlr_wl_output_set_fullscreen";
+      }
+      return false;
+    }
+    m_nestedFullscreen = !m_nestedFullscreen;
+    if (m_nestedFullscreen) {
+      m_windowedWidth = m_output->width;
+      m_windowedHeight = m_output->height;
+    }
+    wlr_wl_output_set_fullscreen(m_output, m_nestedFullscreen);
+    if (!m_nestedFullscreen && m_windowedWidth > 0 && m_windowedHeight > 0) {
+      // Leaving fullscreen, the parent configures a size of zero and leaves the choice to us.
+      wlr_output_state state;
+      wlr_output_state_init(&state);
+      wlr_output_state_set_custom_mode(&state, m_windowedWidth, m_windowedHeight, 0);
+      wlr_output_event_request_state event{.output = m_output, .state = &state};
+      handleRequestState(&event);
+      wlr_output_state_finish(&state);
+    }
+    return true;
+  }
 
   bool Output::automaticHdrAvailable() const {
     if (!m_output->enabled || !m_desktopEnabled || !m_hdrAvailable) {

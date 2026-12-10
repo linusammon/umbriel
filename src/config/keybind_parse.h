@@ -228,6 +228,7 @@ namespace umbriel {
     WorkspaceArrange,
     WorkspaceReturnHome,
     SpawnFloating,
+    OutputToggleNestedFullscreen,
     Count,
   };
 

@@ -129,6 +129,8 @@ namespace umbriel {
     HdrMode hdrMode() const;
     bool hdrRequested() const;
     bool hdrActive() const;
+    // Asks the parent compositor to toggle fullscreen on the window of a nested output. On failure, error says why.
+    bool toggleNestedFullscreen(std::string* error);
     bool automaticHdrAvailable() const;
     bool bitDepthActive() const;
     const std::string& hdrFallbackReason() const { return m_hdrFallbackReason; }
@@ -322,6 +324,9 @@ namespace umbriel {
     bool m_inFrame = false;
     bool m_handlingFrame = false;
     bool m_hasDeferredMode = false;
+    bool m_nestedFullscreen = false;
+    int m_windowedWidth = 0;
+    int m_windowedHeight = 0;
     bool m_gammaDirty = false;
     bool m_vrrPending = false; // a VRR change waiting for the next frame commit
     bool m_softwareCursorLocked = false;

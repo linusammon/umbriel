@@ -1,0 +1,41 @@
+diff --git a/backend/wayland/output.c b/backend/wayland/output.c
+index fb4d1f9..0852825 100644
+--- a/backend/wayland/output.c
++++ b/backend/wayland/output.c
+@@ -1268,6 +1268,18 @@ void wlr_wl_output_set_app_id(struct wlr_output *output, const char *app_id) {
+ 	}
+ }
+ 
++void wlr_wl_output_set_fullscreen(struct wlr_output *output, bool fullscreen) {
++	struct wlr_wl_output *wl_output = get_wl_output_from_output(output);
++	assert(wl_output->xdg_toplevel != NULL);
++
++	if (fullscreen) {
++		xdg_toplevel_set_fullscreen(wl_output->xdg_toplevel, NULL);
++	} else {
++		xdg_toplevel_unset_fullscreen(wl_output->xdg_toplevel);
++	}
++	wl_display_flush(wl_output->backend->remote_display);
++}
++
+ struct wl_surface *wlr_wl_output_get_surface(struct wlr_output *output) {
+ 	struct wlr_wl_output *wl_output = get_wl_output_from_output(output);
+ 	return wl_output->surface;
+diff --git a/include/wlr/backend/wayland.h b/include/wlr/backend/wayland.h
+index c732de6..853be73 100644
+--- a/include/wlr/backend/wayland.h
++++ b/include/wlr/backend/wayland.h
+@@ -68,6 +68,13 @@ void wlr_wl_output_set_title(struct wlr_output *output, const char *title);
+  */
+ void wlr_wl_output_set_app_id(struct wlr_output *output, const char *app_id);
+ 
++/**
++ * Asks the parent compositor to make a struct wlr_output which is a Wayland
++ * toplevel fullscreen, or to leave fullscreen. The parent answers with a
++ * configure, which the output reports through its request_state signal.
++ */
++void wlr_wl_output_set_fullscreen(struct wlr_output *output, bool fullscreen);
++
+ /**
+  * Returns the remote struct wl_surface used by the Wayland output.
+  */

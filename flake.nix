@@ -24,6 +24,13 @@
 
       rev = self.shortRev or self.dirtyShortRev or "local";
 
+      # Adds wlr_wl_output_set_fullscreen, which the nested-session fullscreen action uses.
+      patchedWlroots =
+        pkgs:
+        pkgs.wlroots_0_20.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./nix/patches/wlroots-wl-output-fullscreen.patch ];
+        });
+
       forEachSystem =
         perSystem: nixpkgs.lib.genAttrs systems (system: perSystem nixpkgs.legacyPackages.${system});
 
@@ -39,11 +46,17 @@
       formatter = forEachSystem (pkgs: pkgs.nixfmt-tree);
 
       overlays.default = final: _: {
-        umbriel = final.callPackage ./nix/package.nix { inherit rev; };
+        umbriel = final.callPackage ./nix/package.nix {
+          inherit rev;
+          wlroots_0_20 = patchedWlroots final;
+        };
       };
 
       packages = forEachSystem (pkgs: {
-        default = pkgs.callPackage ./nix/package.nix { inherit rev; };
+        default = pkgs.callPackage ./nix/package.nix {
+          inherit rev;
+          wlroots_0_20 = patchedWlroots pkgs;
+        };
         xdg-desktop-portal-umbriel =
           xdg-desktop-portal-umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
       });

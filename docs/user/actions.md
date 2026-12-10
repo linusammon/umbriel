@@ -297,6 +297,7 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 | `output-enable <output>`                              | Add an output to the desktop                           |
 | `output-sdr-white <nits> [--output <output>]`         | Set an output's live SDR reference white in cd/m2      |
 | `output-toggle <output>`                              | Add or remove an output from the desktop               |
+| `output-toggle-nested-fullscreen`                     | Toggle fullscreen of the window holding a nested session |
 | `session-quit [skip-confirmation]`                    | Quit the session, confirming first unless told to skip |
 | `shortcuts-inhibit-toggle`                            | Toggle shortcuts inhibition for the focused surface    |
 | `submap <name>`                                       | Enter a submap layer, or leave one with 'reset'        |

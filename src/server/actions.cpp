@@ -2253,6 +2253,27 @@ namespace umbriel {
       return mode != nullptr && mode->spread;
     }
 
+    bool actionOutputToggleNestedFullscreen(Server& server, const Keybind& /*bind*/, std::string* error) {
+      Output* output = server.focusedOutput();
+      if (output == nullptr) {
+        // Nothing has focused an output until the pointer or a window does, which a fresh nested session lacks.
+        for (const auto& candidate : server.outputs()) {
+          if (wlr_output_is_wl(candidate->wlr())) {
+            output = candidate.get();
+            break;
+          }
+        }
+      }
+      if (output == nullptr) {
+        return reject(error, "no nested output");
+      }
+      std::string message;
+      if (!output->toggleNestedFullscreen(&message)) {
+        return reject(error, std::move(message));
+      }
+      return true;
+    }
+
     bool actionOverviewToggle(Server& server, const Keybind& bind, std::string* /*error*/) {
       server.overview()->toggle(spreadMode(bind));
       return true;
@@ -2652,6 +2673,7 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionOutputToggleNestedFullscreen,
     };
 
     consteval bool everyActionHasHandler() {

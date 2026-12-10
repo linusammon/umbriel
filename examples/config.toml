@@ -274,6 +274,7 @@ numlock_toggle = true
 "Mod+Ctrl+WheelUp" = "zoom-in"
 "Mod+Ctrl+WheelDown" = "zoom-out"
 "Mod+O" = { action = "overview-toggle", repeat = false }
+"Mod+U" = { action = "output-toggle-nested-fullscreen", repeat = false }
 # Optional live window overview, independent of the workspace overview.
 # "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 

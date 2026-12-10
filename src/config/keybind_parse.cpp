@@ -470,6 +470,8 @@ namespace umbriel {
          KeybindAction::OutputSdrWhite, ActionArgKind::SdrWhite},
         {"output-toggle", "<output>", "Add or remove an output from the desktop", KeybindAction::OutputToggle,
          ActionArgKind::Output},
+        {"output-toggle-nested-fullscreen", "", "Toggle fullscreen of the window holding a nested session",
+         KeybindAction::OutputToggleNestedFullscreen},
         {"overview-close", "", "Close the workspace overview or window spread", KeybindAction::OverviewClose},
         {"overview-open", "[spread]", "Open the workspace overview, or the window spread", KeybindAction::OverviewOpen,
          ActionArgKind::OverviewMode},
@@ -1289,6 +1291,7 @@ namespace umbriel {
     add(KeybindAction::ColumnToggleTabbed, XKB_KEY_w);
     // Holding the overview key would thrash open/close.
     add(KeybindAction::OverviewToggle, XKB_KEY_o).repeat = false;
+    add(KeybindAction::OutputToggleNestedFullscreen, XKB_KEY_u).repeat = false;
 
     for (int index = 0; index < 9; ++index) {
       const uint32_t digit = XKB_KEY_1 + static_cast<uint32_t>(index);
