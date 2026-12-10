@@ -3,6 +3,8 @@
 
 #include <drm_fourcc.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/interface.h>
@@ -74,6 +76,57 @@ static bool readback_supported_format(uint32_t drm_format) {
 // whole frame now and then so that a draw that escaped the tracking cannot leave stale pixels on screen for long.
 #define READBACK_FULL_INTERVAL 240
 
+// Temporary diagnostics, on by default, disable with UMBRIEL_READBACK_STATS=0: how long each readback waits for the GPU
+// and how long the copy takes.
+#define READBACK_STATS_FRAMES 60
+
+static int stats_compare(const void* a, const void* b) {
+  const double x = *(const double*)a, y = *(const double*)b;
+  return (x > y) - (x < y);
+}
+
+static double stats_ms(const struct timespec* from, const struct timespec* to) {
+  return (double)(to->tv_sec - from->tv_sec) * 1e3 + (double)(to->tv_nsec - from->tv_nsec) / 1e6;
+}
+
+static void stats_add(double gpu_ms, double copy_ms, double fraction, bool full, int width, int height) {
+  static double gpu[READBACK_STATS_FRAMES], copy[READBACK_STATS_FRAMES];
+  static double covered;
+  static int count, fulls;
+  static struct timespec window_start;
+  if (count == 0) {
+    clock_gettime(CLOCK_MONOTONIC, &window_start);
+  }
+  gpu[count] = gpu_ms;
+  copy[count] = copy_ms;
+  covered += fraction;
+  fulls += full ? 1 : 0;
+  if (++count < READBACK_STATS_FRAMES) {
+    return;
+  }
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  double gpu_sum = 0, copy_sum = 0;
+  for (int i = 0; i < count; i++) {
+    gpu_sum += gpu[i];
+    copy_sum += copy[i];
+  }
+  qsort(gpu, (size_t)count, sizeof(double), stats_compare);
+  qsort(copy, (size_t)count, sizeof(double), stats_compare);
+  const double seconds = stats_ms(&window_start, &now) / 1e3;
+  wlr_log(
+      WLR_INFO,
+      "readback %dx%d: %d frames in %.1fs (%.0f/s), %.0f%% of the frame copied, %d full | GPU wait avg %.1f p95 %.1f "
+      "max "
+      "%.1f ms | copy avg %.1f p95 %.1f max %.1f ms",
+      width, height, count, seconds, count / seconds, 100.0 * covered / count, fulls, gpu_sum / count,
+      gpu[(int)(count * 0.95)], gpu[count - 1], copy_sum / count, copy[(int)(count * 0.95)], copy[count - 1]
+  );
+  count = 0;
+  covered = 0;
+  fulls = 0;
+}
+
 bool fx_framebuffer_readback(struct fx_framebuffer* buffer, const pixman_region32_t* drawn) {
   if (is_scratch_buffer(buffer->buffer)) {
     return true;
@@ -112,6 +165,17 @@ bool fx_framebuffer_readback(struct fx_framebuffer* buffer, const pixman_region3
     // DRM ARGB8888 and XRGB8888 are BGRA bytes in memory.
     const GLenum read_format = format == DRM_FORMAT_ABGR8888 || format == DRM_FORMAT_XBGR8888 ? GL_RGBA : GL_BGRA_EXT;
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    static int stats = -1;
+    if (stats < 0) {
+      const char* env = getenv("UMBRIEL_READBACK_STATS");
+      stats = env == NULL || strcmp(env, "0") != 0;
+    }
+    struct timespec t0, t1, t2;
+    if (stats) {
+      clock_gettime(CLOCK_MONOTONIC, &t0);
+      glFinish();
+      clock_gettime(CLOCK_MONOTONIC, &t1);
+    }
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(stride / 4));
     glReadPixels(
@@ -120,6 +184,13 @@ bool fx_framebuffer_readback(struct fx_framebuffer* buffer, const pixman_region3
     );
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     ok = glGetError() == GL_NO_ERROR;
+    if (stats && ok) {
+      clock_gettime(CLOCK_MONOTONIC, &t2);
+      stats_add(
+          stats_ms(&t0, &t1), stats_ms(&t1, &t2),
+          (double)(box.x2 - box.x1) * (box.y2 - box.y1) / ((double)width * height), full, width, height
+      );
+    }
     if (ok && full) {
       buffer->readback_valid = true;
       buffer->readback_frames = 0;
