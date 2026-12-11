@@ -1,0 +1,46 @@
+diff --git a/xwayland/sockets.c b/xwayland/sockets.c
+--- a/xwayland/sockets.c
++++ b/xwayland/sockets.c
+@@ -97,6 +97,7 @@
+ static bool open_sockets(int socks[2], int display) {
+ 	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+ 	size_t path_size;
++	bool use_dir = true;
+ 
+ 	if (mkdir(socket_dir, 0755) == 0) {
+ 		wlr_log(WLR_INFO, "Created %s ourselves -- other users will "
+@@ -104,9 +105,9 @@
+ 			socket_dir);
+ 	} else if (errno != EEXIST) {
+ 		wlr_log_errno(WLR_ERROR, "Unable to mkdir %s", socket_dir);
+-		return false;
++		use_dir = false;
+ 	} else if (!check_socket_dir()) {
+-		return false;
++		use_dir = false;
+ 	}
+ 
+ #ifdef __linux__
+@@ -120,8 +121,20 @@
+ 		return false;
+ 	}
+ 
+-	path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), socket_fmt, display);
+-	socks[1] = open_socket(&addr, path_size);
++	socks[1] = -1;
++	if (use_dir) {
++		path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), socket_fmt, display);
++		socks[1] = open_socket(&addr, path_size);
++	}
++#ifdef __linux__
++	if (socks[1] < 0) {
++		// X11 clients try the abstract socket before the one in the directory, so a directory that cannot be used,
++		// such as a read-only one, only costs the clients that skip the abstract socket. Listen on the same
++		// socket twice, which keeps the two descriptors that the rest of the code expects.
++		wlr_log(WLR_INFO, "Using only the abstract X11 socket for display :%d", display);
++		socks[1] = fcntl(socks[0], F_DUPFD_CLOEXEC, 0);
++	}
++#endif
+ 	if (socks[1] < 0) {
+ 		close(socks[0]);
+ 		socks[0] = -1;

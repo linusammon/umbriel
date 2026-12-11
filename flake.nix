@@ -24,11 +24,15 @@
 
       rev = self.shortRev or self.dirtyShortRev or "local";
 
-      # Adds wlr_wl_output_set_fullscreen, which the nested-session fullscreen action uses.
+      # Adds wlr_wl_output_set_fullscreen, which the nested-session fullscreen action uses, and lets Xwayland run without a
+      # usable /tmp/.X11-unix.
       patchedWlroots =
         pkgs:
         pkgs.wlroots_0_20.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ./nix/patches/wlroots-wl-output-fullscreen.patch ];
+          patches = (old.patches or [ ]) ++ [
+            ./nix/patches/wlroots-wl-output-fullscreen.patch
+            ./nix/patches/wlroots-xwayland-abstract-socket.patch
+          ];
         });
 
       forEachSystem =

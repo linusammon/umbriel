@@ -2,7 +2,6 @@
   lib,
   writeShellScriptBin,
   writeShellScript,
-  bubblewrap,
   wl-clipboard,
   coreutils,
   util-linux,
@@ -102,16 +101,9 @@ writeShellScriptBin "umbriel-wsl" ''
   # Umbriel's built-in X11 support needs Xwayland on PATH.
   export PATH=${lib.makeBinPath [ xwayland ]}:$PATH
 
-  # Xwayland needs a writable /tmp/.X11-unix with the sticky bit, and WSLg mounts it read-only. Give Umbriel a private
-  # tmpfs there, in a user and mount namespace that keeps the uid and leaves the real directory alone. die-with-parent
-  # stops Umbriel outliving this script.
+  # WSLg mounts /tmp/.X11-unix read-only, so Xwayland listens on its abstract socket only, which X11 clients try first.
+  # Running Umbriel in a sandbox for a private directory would set no_new_privs and break sudo in every program it starts.
   run=(${lib.getExe' umbriel "umbriel"})
-  if [ ! -w /tmp/.X11-unix ]; then
-    run=(
-      ${lib.getExe bubblewrap} --bind / / --dev-bind /dev /dev --perms 1777 --tmpfs /tmp/.X11-unix --die-with-parent --
-      "''${run[@]}"
-    )
-  fi
 
   # Share the clipboard with Windows, unless the user starts their own session command.
   case " $* " in
